@@ -8,6 +8,7 @@ dist
 .venv/
 .venv-hw3/
 artifacts_hw3/
+artifacts_hw4/
 logs/
 __pycache__/
 *.pyc

@@ -1,7 +1,8 @@
-const MODEL_URL = `${import.meta.env.BASE_URL}model/activation_model.json`
+import { inferHW4 } from './hw4Inference.js'
+const MODEL_ROOT = `${import.meta.env.BASE_URL}model`
 
-export async function loadActivationModel() {
-  const response = await fetch(MODEL_URL)
+export async function loadActivationModel(id = 'cnn') {
+  const response = await fetch(`${MODEL_ROOT}/hw4_${id}.json`)
   if (!response.ok) throw new Error('Activation model could not be loaded')
   return response.json()
 }
@@ -20,26 +21,8 @@ export function findActivationFrame(trace) {
   return bestFrame
 }
 
-function dense(values, layer) {
-  return layer.bias.map((bias, outputIndex) => {
-    const weights = layer.weight[outputIndex]
-    let sum = bias
-    for (let inputIndex = 0; inputIndex < values.length; inputIndex += 1) {
-      sum += values[inputIndex] * weights[inputIndex]
-    }
-    return layer.activation === 'relu' ? Math.max(0, sum) : sum
-  })
-}
-
-function softmax(logits) {
-  const maximum = Math.max(...logits)
-  const exponentials = logits.map((value) => Math.exp(value - maximum))
-  const total = exponentials.reduce((sum, value) => sum + value, 0)
-  return exponentials.map((value) => value / total)
-}
-
 export function predictActivation(model, data, pointIndex, frame) {
-  const { historyFrames, horizonFrames, featureMean, featureStd } = model.input
+  const { historyFrames, horizonFrames } = model.input
   if (frame < historyFrames - 1) throw new Error(`At least ${historyFrames} observed frames are required`)
   if (frame + horizonFrames >= data.metadata.timeCount) throw new Error(`At least ${horizonFrames} future frames are required for evaluation`)
 
@@ -55,9 +38,8 @@ export function predictActivation(model, data, pointIndex, frame) {
     data.points[pointIndex * 3 + 2],
     frame / (data.metadata.timeCount - 1),
   )
-  const normalized = features.map((value, index) => (value - featureMean[index]) / featureStd[index])
-  const logits = model.network.layers.reduce((values, layer) => dense(values, layer), normalized)
-  const probabilities = softmax(logits)
+  const probabilityYes = inferHW4(model, features)
+  const probabilities = [1 - probabilityYes, probabilityYes]
   const predicted = probabilities[1] >= 0.5
   const trace = data.signals.subarray(traceStart, traceStart + data.metadata.timeCount)
   const activationFrame = findActivationFrame(trace)
@@ -72,4 +54,10 @@ export function predictActivation(model, data, pointIndex, frame) {
     historyStart: frame - historyFrames + 1,
     horizonEnd: frame + horizonFrames,
   }
+}
+
+export async function loadHW4Report() {
+  const response = await fetch(`${MODEL_ROOT}/hw4_report.json`)
+  if (!response.ok) throw new Error('HW4 experiment report could not be loaded')
+  return response.json()
 }

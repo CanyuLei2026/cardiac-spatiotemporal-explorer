@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react'
-import { Canvas } from '@react-three/fiber'
+import { Canvas, useThree } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import * as THREE from 'three'
 import { signalAt } from '../data.js'
@@ -36,6 +36,7 @@ function normalizePoint(data, index) {
 }
 
 function Scene({ data, frame, filters, selected, onSelect, annotations, resetVersion, colorRange }) {
+  const { camera, size, scene } = useThree()
   const controls = useRef()
   const geometry = useRef()
 
@@ -74,6 +75,29 @@ function Scene({ data, frame, filters, selected, onSelect, annotations, resetVer
     controls.current?.reset()
   }, [resetVersion])
 
+  useEffect(() => {
+    let radius = 0
+    for (let i = 0; i < data.metadata.pointCount; i++) {
+      const [x, y, z] = normalizePoint(data, i)
+      radius = Math.max(radius, Math.hypot(x, y, z))
+    }
+    const verticalHalf = THREE.MathUtils.degToRad(camera.fov / 2)
+    const horizontalHalf = Math.atan(Math.tan(verticalHalf) * size.width / Math.max(1, size.height))
+    const distance = radius * 1.12 / Math.sin(Math.min(verticalHalf, horizontalHalf))
+    camera.position.set(0.1, 0.15, distance)
+    camera.lookAt(0, 0, 0)
+    if (scene.fog) {
+      scene.fog.near = Math.max(0.1, distance - radius * 1.5)
+      scene.fog.far = distance + radius * 3
+    }
+    // Keep the fitted view as the Reset view destination.
+    if (controls.current) {
+      controls.current.target.set(0, 0, 0)
+      controls.current.update()
+      controls.current.saveState()
+    }
+  }, [camera, scene, data, size.width, size.height])
+
   const annotationColors = { Normal: '#4ee6a8', Abnormal: '#ff6b5f', Landmark: '#f8d66d' }
 
   return (
@@ -93,9 +117,9 @@ function Scene({ data, frame, filters, selected, onSelect, annotations, resetVer
       </points>
 
       {selected !== null && (
-        <mesh position={normalizePoint(data, selected)}>
+        <mesh position={normalizePoint(data, selected)} renderOrder={100}>
           <sphereGeometry args={[0.055, 18, 18]} />
-          <meshStandardMaterial color="#ffffff" emissive="#70e1f5" emissiveIntensity={1.6} />
+          <meshStandardMaterial color="#ffffff" emissive="#70e1f5" emissiveIntensity={1.6} depthTest={false} />
         </mesh>
       )}
 

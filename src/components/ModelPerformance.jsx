@@ -5,7 +5,7 @@ function percent(value) {
   return `${(value * 100).toFixed(1)}%`
 }
 
-function LossChart({ training }) {
+export function LossChart({ training }) {
   const epochCount = training.trainLoss.length
   const [epoch, setEpoch] = useState(epochCount)
   const [playing, setPlaying] = useState(false)

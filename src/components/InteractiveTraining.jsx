@@ -114,7 +114,7 @@ export default function InteractiveTraining({ data }) {
         <div><span className="eyebrow">Bonus · Interactive training</span><h3>Train a small model in your browser</h3></div>
         <span className={`sandbox-status ${active ? 'active' : ''}`}><i />{statusText}</span>
       </div>
-      <p className="sandbox-notice"><strong>Training sandbox:</strong> this uses a compact, balanced sample from case_0004 for a quick experiment. It does not replace the formal five-case HPC model or its reported test results.</p>
+      <p className="sandbox-notice"><strong>Training sandbox:</strong> this uses a compact, balanced sample from {data.metadata.caseId} for a quick experiment. It does not replace the formal HW4 HPC models or its reported test results.</p>
       <div className="sandbox-controls">
         <label><span>Learning rate</span><select value={settings.learningRate} disabled={active} onChange={(event) => updateSetting('learningRate', event.target.value)}><option value="0.00003">0.00003</option><option value="0.0001">0.0001</option><option value="0.0003">0.0003</option><option value="0.001">0.001</option></select></label>
         <label><span>Epochs</span><input type="number" min="5" max="30" step="1" value={settings.epochs} disabled={active} onChange={(event) => updateSetting('epochs', Math.max(5, Math.min(30, Number(event.target.value))))} /></label>

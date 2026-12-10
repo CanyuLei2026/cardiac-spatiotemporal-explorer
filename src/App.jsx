@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import HeartViewer from './components/HeartViewer.jsx'
-import ModelPerformance from './components/ModelPerformance.jsx'
+import HW4Performance, { PredictionExamples } from './components/HW4Performance.jsx'
 import SignalPlot from './components/SignalPlot.jsx'
-import { findActivationFrame, loadActivationModel, predictActivation } from './activationModel.js'
+import { findActivationFrame, loadActivationModel, loadHW4Report, predictActivation } from './activationModel.js'
 import { loadCardiacCase, signalAt, traceFor } from './data.js'
 
 const DEFAULT_FILTERS = { region: 'all', pointType: 'all', component: 'all' }
@@ -64,6 +64,10 @@ function FilterSelect({ label, value, values, labels, onChange }) {
 }
 
 function App() {
+  const [caseId, setCaseId] = useState('case_0006')
+  const [modelId, setModelId] = useState('cnn')
+  const [report, setReport] = useState(null)
+  const [reportError, setReportError] = useState('')
   const [data, setData] = useState(null)
   const [status, setStatus] = useState({ loading: true, error: '' })
   const [frame, setFrame] = useState(0)
@@ -80,28 +84,49 @@ function App() {
   const [prediction, setPrediction] = useState(null)
   const [predictionInput, setPredictionInput] = useState({ x: '', y: '', z: '', time: '' })
   const importRef = useRef()
-  const [annotations, setAnnotations] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('cardiac-annotations') || '[]') } catch { return [] }
+  const predictionRef = useRef()
+  const [annotationsByCase, setAnnotationsByCase] = useState(() => {
+    try {
+      const stored = JSON.parse(localStorage.getItem('cardiac-annotations-by-case') || 'null')
+      return stored || { case_0004: JSON.parse(localStorage.getItem('cardiac-annotations') || '[]') }
+    } catch { return {} }
   })
+  const annotations = annotationsByCase[caseId] || []
+  const setAnnotations = (update) => setAnnotationsByCase(all => ({ ...all, [caseId]: typeof update === 'function' ? update(all[caseId] || []) : update }))
 
   useEffect(() => {
-    loadCardiacCase()
-      .then((loaded) => {
-        setData(loaded)
-        setStatus({ loading: false, error: '' })
-      })
-      .catch((error) => setStatus({ loading: false, error: error.message }))
+    let active = true
+    setStatus({ loading: true, error: '' })
+    setData(null)
+    setPlaying(false)
+    setSelected(0)
+    setFrame(39)
+    setFilters(DEFAULT_FILTERS)
+    setNote('')
+    setPrediction(null)
+    loadCardiacCase(caseId).then(loaded => {
+      if (active) { setData(loaded); setStatus({ loading: false, error: '' }) }
+    }).catch(error => { if (active) setStatus({ loading: false, error: error.message }) })
+    return () => { active = false }
+  }, [caseId])
+
+  useEffect(() => {
+    let active = true
+    setModel(null)
+    setModelError('')
+    setPrediction(null)
+    loadActivationModel(modelId).then(loaded => { if (active) setModel(loaded) })
+      .catch(error => { if (active) setModelError(error.message) })
+    return () => { active = false }
+  }, [modelId])
+
+  useEffect(() => {
+    loadHW4Report().then(setReport).catch(error => setReportError(error.message))
   }, [])
 
   useEffect(() => {
-    loadActivationModel()
-      .then(setModel)
-      .catch((error) => setModelError(error.message))
-  }, [])
-
-  useEffect(() => {
-    localStorage.setItem('cardiac-annotations', JSON.stringify(annotations))
-  }, [annotations])
+    localStorage.setItem('cardiac-annotations-by-case', JSON.stringify(annotationsByCase))
+  }, [annotationsByCase])
 
   useEffect(() => {
     if (!playing || !data) return undefined
@@ -146,6 +171,16 @@ function App() {
     setPredictionInput((current) => ({ ...current, [field]: value }))
   }
 
+  const predictAt = (pointIndex, targetFrame, distance = 0) => {
+    setPlaying(false)
+    setSelected(pointIndex)
+    setFrame(targetFrame)
+    setFilters(DEFAULT_FILTERS)
+    try {
+      setPrediction({ ...predictActivation(model, data, pointIndex, targetFrame), pointIndex, frame: targetFrame, matchedDistance: distance })
+    } catch (error) { setPrediction({ error: error.message, pointIndex, frame: targetFrame }) }
+  }
+
   const runPrediction = () => {
     if (!model || !data) return
     const requested = {
@@ -154,25 +189,18 @@ function App() {
       z: Number(predictionInput.z),
       time: Number(predictionInput.time),
     }
-    if (!Object.values(requested).every(Number.isFinite)) {
+    if (Object.values(predictionInput).some(value => String(value).trim() === '') || !Object.values(requested).every(Number.isFinite)) {
       setPrediction({ error: 'Enter numeric X, Y, Z, and simulation time values.' })
       return
     }
-    const match = nearestPoint(data.points, requested.x, requested.y, requested.z)
-    const targetFrame = nearestFrame(data.metadata.time, requested.time)
-    setPlaying(false)
-    setSelected(match.pointIndex)
-    setFrame(targetFrame)
-    try {
-      setPrediction({
-        ...predictActivation(model, data, match.pointIndex, targetFrame),
-        pointIndex: match.pointIndex,
-        frame: targetFrame,
-        matchedDistance: match.distance,
-      })
-    } catch (error) {
-      setPrediction({ error: error.message, pointIndex: match.pointIndex, frame: targetFrame })
+    const minTime = data.metadata.time[39]
+    const maxTime = data.metadata.time[data.metadata.timeCount - 21]
+    if (requested.time < minTime - 1e-5 || requested.time > maxTime + 1e-5) {
+      setPrediction({ error: `Enter a time from ${minTime.toFixed(1)} to ${maxTime.toFixed(1)}.` })
+      return
     }
+    const match = nearestPoint(data.points, requested.x, requested.y, requested.z)
+    predictAt(match.pointIndex, nearestFrame(data.metadata.time, requested.time), match.distance)
   }
 
   const saveAnnotation = () => {
@@ -202,7 +230,8 @@ function App() {
     if (!file) return
     try {
       const payload = JSON.parse(await file.text())
-      if (!Array.isArray(payload.annotations)) throw new Error('Missing annotations array')
+      if (payload.caseId !== caseId) throw new Error('This annotation file belongs to a different case')
+      if (!Array.isArray(payload.annotations) || !payload.annotations.every(item => Number.isInteger(item.pointIndex) && item.pointIndex >= 0 && item.pointIndex < data.metadata.pointCount && item.originalPointIndex === data.originalIndices[item.pointIndex] && LABELS.includes(item.label) && typeof item.note === 'string')) throw new Error('Invalid annotation entries')
       setAnnotations(payload.annotations)
     } catch (error) {
       window.alert(`Could not import annotations: ${error.message}`)
@@ -216,7 +245,7 @@ function App() {
   }
 
   if (status.error) {
-    return <main className="state-screen error"><h1>Dataset could not be loaded</h1><p>{status.error}</p><p>Run this application through the Vite development server.</p></main>
+    return <main className="state-screen error"><h1>Dataset could not be loaded</h1><p>{status.error}</p><button onClick={() => window.location.reload()}>Retry</button><button onClick={() => setCaseId(caseId === 'case_0006' ? 'case_0004' : 'case_0006')}>Try another case</button></main>
   }
 
   const metadata = data.metadata
@@ -230,10 +259,10 @@ function App() {
     <main className="app-shell">
       <header className="topbar">
         <div>
-          <div className="eyebrow">DS7400 · HW2</div>
+          <div className="eyebrow">DS7400 · HW4</div>
           <h1>Cardiac Spatiotemporal Explorer</h1>
         </div>
-        <div className="case-badge"><span className="live-dot" />{metadata.caseId}<small>{metadata.pointCount.toLocaleString()} sampled points</small></div>
+        <div className="case-picker"><label className="field"><span>Dataset</span><select aria-label="Dataset" value={caseId} onChange={event => setCaseId(event.target.value)}><option value="case_0006">case_0006 · test demonstration</option><option value="case_0004">case_0004 · previous demonstration</option></select></label><div className="case-badge"><span className="live-dot" />{metadata.caseId}<small>{metadata.pointCount.toLocaleString()} sampled points</small></div></div>
       </header>
 
       <section className="workspace">
@@ -352,8 +381,9 @@ function App() {
                 <div><dt>Z</dt><dd>{data.points[selected * 3 + 2].toFixed(2)}</dd></div>
               </dl>
               <div className="potential-card"><span>Current signal value</span><strong>{currentValue.toFixed(4)}</strong><small>U<sub>heart</sub> at simulation time {metadata.time[frame].toFixed(1)}</small></div>
-              <div className="prediction-card">
+              <div className="prediction-card" ref={predictionRef}>
                 <div className="prediction-title"><span>AI prediction</span>{model?.prototype && <em>Prototype</em>}</div>
+                <label className="field"><span>Prediction model</span><select aria-label="Prediction model" value={modelId} onChange={event => { setPrediction(null); setModelId(event.target.value) }}><option value="cnn">Final CNN · dilated + temporal bins</option><option value="mlp">MLP · comparison</option></select></label>
                 <h3>Activation in the next 20 frames?</h3>
                 <p>Enter a coordinate and time. The nearest sampled point supplies the previous 40 signal frames.</p>
                 <div className="prediction-inputs">
@@ -362,6 +392,7 @@ function App() {
                       <span>{axis.toUpperCase()}</span>
                       <input
                         type="number"
+                        aria-label={axis.toUpperCase()}
                         step="any"
                         value={predictionInput[axis]}
                         onChange={(event) => editPredictionInput(axis, event.target.value)}
@@ -372,6 +403,7 @@ function App() {
                     <span>Time</span>
                     <input
                       type="number"
+                      aria-label="Prediction time"
                       step="0.1"
                       value={predictionInput.time}
                       onChange={(event) => editPredictionInput('time', event.target.value)}
@@ -392,7 +424,7 @@ function App() {
                 {prediction && !prediction.error && (
                   <div className={`prediction-result ${prediction.predicted ? 'yes' : 'no'}`}>
                     <div><span>Prediction</span><strong>{prediction.predicted ? 'YES' : 'NO'}</strong></div>
-                    <div><span>Confidence</span><strong>{(prediction.confidence * 100).toFixed(1)}%</strong></div>
+                    <div><span>YES score</span><strong>{(prediction.probabilityYes * 100).toFixed(1)}%</strong></div>
                     <div><span>Ground truth</span><strong>{prediction.actual ? 'YES' : 'NO'}</strong></div>
                     <p>Matched sample #{prediction.pointIndex} · distance {prediction.matchedDistance.toFixed(2)}</p>
                     <small className={prediction.correct ? 'correct' : 'incorrect'}>{prediction.correct ? 'Correct prediction' : 'Incorrect prediction'}</small>
@@ -419,7 +451,9 @@ function App() {
         />
       </section>
 
-      <ModelPerformance model={model} data={data} />
+      <PredictionExamples data={data} modelId={modelId} disabled={!model} selected={selected} frame={frame} onSelect={item => { predictAt(item.pointIndex, item.frame); predictionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }) }} />
+      {reportError && <p role="alert">{reportError}</p>}
+      <HW4Performance report={report} modelId={modelId} data={data} />
     </main>
   )
 }

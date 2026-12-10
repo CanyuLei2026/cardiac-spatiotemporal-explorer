@@ -1,12 +1,12 @@
 # Cardiac Spatiotemporal Explorer
 
-UVA Fall 2026 DS7400 — Homework 1, 2, and 3
+UVA Fall 2026 DS7400 — Homework 1, 2, 3, and 4
 
-This project combines an interactive cardiac point-cloud viewer with electrical-signal classification. HW1 builds the viewer, HW2 adds an MLP and interactive training, and HW3 investigates gated fusion and context regularization.
+This project combines an interactive cardiac point-cloud viewer with electrical-signal classification. HW1 builds the viewer, HW2 adds an MLP and interactive training, HW3 investigates gated fusion and context regularization, and HW4 compares signal encoders and integrates the final CNN into the viewer.
 
 [Open the live application](https://canyulei2026.github.io/cardiac-spatiotemporal-explorer/)
 
-The live application currently uses the HW2 model. HW3 models are evaluated through the experiment scripts described below.
+This version includes the HW4 interface, final CNN and MLP inference, a new test-case demonstration, and the four-model comparison described below.
 
 ## HW1 and HW2 application
 
@@ -15,7 +15,7 @@ The live application currently uses the HW2 model. HW3 models are evaluated thro
 - Rotate, zoom, filter, and animate a 3D cardiac point cloud.
 - Select a point to inspect its coordinates and linked electrical signal.
 - Save point annotations, review notes in a list, delete markers, and import/export JSON. Annotations are stored in the browser.
-- Predict activation in the next 20 frames, display confidence and ground truth, and reveal the signal after prediction.
+- Predict activation in the next 20 frames, display the model score and ground truth, and reveal the signal after prediction.
 - View model metrics, confusion matrices, and recorded training-loss replay.
 - Train a small browser model with adjustable learning rate, epochs, and hidden units, with live loss/accuracy charts.
 
@@ -25,7 +25,7 @@ The demonstration contains a fixed-seed, 2,500-point sample from the 11,000 poin
 
 The HW2 MLP uses `44 -> 64 -> 32 -> 2`, ReLU, cross-entropy, Adam, and early stopping. Its held-out test accuracy is **94.31%**, with **5.69% error**, compared with **6.29% error** for the linear benchmark. These are the original HW2 results; the controlled HW3 reruns below use a different training budget.
 
-The browser loads the exported weights from [activation_model.json](public/model/activation_model.json). The browser-training sandbox is a separate small experiment. Prediction and browser training require no backend or database.
+The historical HW2 export is [activation_model.json](public/model/activation_model.json). The current HW4 viewer uses the CNN/MLP exports described below. The browser-training sandbox is a separate small experiment. Prediction and browser training require no backend or database.
 
 ### Run the web application
 
@@ -125,3 +125,39 @@ The final comparison uses 60 epochs, Adam learning rate 0.0001, batch size 256, 
 Adding branches and a gate did not automatically improve generalization. Longer training and a lower learning rate did not consistently fix instability. Weight decay and context dropout helped more, supporting context regularization on this case split, without proving a particular shortcut mechanism.
 
 Only one validation case and one test case were used. Early test results informed later investigation, so the final test comparison is exploratory. New case splits would be needed to assess broader generalization.
+
+
+## HW4 application and model comparison
+
+Final report: [PDF](reports/hw4/CanyuLei_DS7400_HW4_Report.pdf) or [editable Word](reports/hw4/CanyuLei_DS7400_HW4_Report.docx). Figures and actual application screenshots are in [reports/hw4/figures](reports/hw4/figures).
+
+The viewer now defaults to a fixed-seed, 2,000-point sample from **case_0006**, with case_0004 available in the dataset selector. The original dataset is too large to bundle, so these cases provide compact demonstrations. Final CNN and MLP weights are included in `public/model/hw4_cnn.json` and `hw4_mlp.json`; inference runs locally in the browser without a server or HPC connection.
+
+Choose a point, enter a simulation time between **3.9 and 78.0**, and click **Predict activation**. The model receives the 40 most recent signal frames, XYZ, and normalized time. The full signal stays hidden until prediction. The **Correct and incorrect examples** list includes correct YES/NO, false alarms, and missed activations; click an entry to select its point/time and reveal its prediction and signal. Annotations are stored separately for each case; imports must match the active case.
+
+Training uses cases 0001–0003, validation uses case 0005, and test uses case 0006. All four models use the same context branch and gated classifier. Final CNN uses three kernel-5 convolutions with dilation 1/2/4 and four ordered temporal pooling bins. The other signal encoders are a 40→32 MLP, a single-layer GRU, and a tiny single-layer Transformer. The comparison below uses 60 epochs, Adam with learning rate 0.0003 and weight decay 0.001, seed 7400, and classification threshold 0.5. Checkpoints are selected by validation loss.
+
+| Model | Test accuracy | Precision | Recall | F1 | Average precision |
+|---|---:|---:|---:|---:|---:|
+| MLP | 99.10% | 74.43% | 97.09% | 84.26% | 0.9105 |
+| **Final CNN** | **99.33%** | **81.55%** | 94.42% | **87.52%** | **0.9390** |
+| GRU | 98.44% | 61.83% | 97.27% | 75.60% | 0.8395 |
+| Tiny Transformer | 98.30% | 59.53% | 98.86% | 74.31% | 0.8701 |
+
+These metrics cover **418,000 windows across all 11,000 test points**, sampled every 20 valid current frames without label balancing. Only 2.49% are positive; an always-NO predictor achieves 97.51% accuracy. HW2/HW3 balanced-sample results are not directly comparable. This is a single-seed exploratory comparison: case_0006 was held out for the first evaluation, but those initial results had been seen before follow-up validation-based changes. The CNN improved precision and F1, with lower recall than MLP; a larger model did not automatically perform better.
+
+The page displays the frozen comparison, confusion matrix, recorded loss/accuracy, and checkpoint epoch for the selected CNN/MLP. The optional browser-training sandbox is independent and does not replace these models or results.
+
+Run the application with the Node commands above. To check exported inference against PyTorch reference predictions:
+
+```bash
+node scripts/tests/hw4-inference.mjs
+```
+
+Training code is in `training/hw4/`. Set the private MAT directory in `config.json`; install `training/requirements.txt`. `submit.sh` submits preparation, four training tasks, and test evaluation on UVA HPC. `submit_followup.sh` runs the validation-only learning-rate/CNN-structure investigation. Adapt the paths in these scripts for another environment. `prepare_final_test.py` assembles the retained MLP/GRU/Transformer and selected CNN checkpoints before `experiment.py evaluate`. To regenerate the browser assets from a completed final comparison:
+
+```bash
+python -m training.hw4.export_web --run-dir PATH_TO_FINAL_RUN --output public
+```
+
+The export includes normalization, checkpoint hashes, full-test metrics, training histories, and parity fixtures. Re-training requires the private source cases; using the included web demonstration does not.

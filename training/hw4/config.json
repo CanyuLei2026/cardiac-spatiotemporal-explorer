@@ -1,0 +1,18 @@
+{
+  "dataDir": "/project/jxie_group/Canyu/B2H/data/pointcloud_mat_9.16",
+  "trainCases": ["case_0001", "case_0002", "case_0003"],
+  "validationCase": "case_0005",
+  "testCase": "case_0006",
+  "models": ["mlp", "cnn", "gru", "transformer"],
+  "seed": 7400,
+  "dataSeed": 7400,
+  "epochs": 60,
+  "learningRate": 0.0003,
+  "batchSize": 256,
+  "weightDecay": 0.001,
+  "contextDropout": 0.5,
+  "threshold": 0.5,
+  "evaluationStride": 20,
+  "validationPointLimit": 1000,
+  "threads": 4
+}
